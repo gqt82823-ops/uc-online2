@@ -32,10 +32,6 @@ jobs:
       - name: Stamp DLL version resource from tag
         shell: pwsh
         run: |
-          # The DLL version resource (uc_online2.rc) reads its numbers from
-          # include/version.h. On a tagged release, regenerate that header from
-          # the tag so every built DLL carries the release version with no manual
-          # edit. Non-tag builds (branch pushes) keep the committed fallback.
           $ref = "${{ github.ref_name }}"
           if ($ref -match '^v(\d+)\.(\d+)\.(\d+)') {
             $csv = "$($Matches[1]),$($Matches[2]),$($Matches[3]),0"
@@ -62,16 +58,6 @@ jobs:
           EOS_CLIENT_ID:     ${{ secrets.EOS_CLIENT_ID }}
           EOS_CLIENT_SECRET: ${{ secrets.EOS_CLIENT_SECRET }}
         run: |
-          # Bake the project's DEFAULT Epic app into EOS_custom.dll so the redirect
-          # works with no Epic app of the user's own. Regenerates the committed
-          # (empty) plugins/EOS_custom/eos_baked_creds.h. Empty secrets (forks / PRs
-          # without access) keep the empty placeholders = ini-only, no behavior
-          # change. A user's own COMPLETE [EOS] block in union-crax.ini still
-          # overrides these at runtime (see LoadEosConfig).
-          # Secrets configured -> every field must be WELL-FORMED, not merely present.
-          # A malformed value (a pasted "undefined" shipped in v1.20.14) bakes a DLL
-          # that looks fine and then fails Epic auth at runtime, so fail loudly here
-          # rather than ship a silently-broken default. Lengths only -- never values.
           if ($env:EOS_PRODUCT_ID -or $env:EOS_CLIENT_SECRET) {
             $fields = [ordered]@{
               'EOS_PRODUCT_ID'    = $env:EOS_PRODUCT_ID
@@ -108,8 +94,8 @@ jobs:
         run: msbuild uc_online2.vcxproj -p:Configuration=Release -p:Platform=Win32 -m
 
       - name: Build x64 version (steam_api64.dll)
-        run: msbuild uc_online2.vcxproj -p:Configuration=Release -p:Platform=x64 -m      
-        
+        run: msbuild uc_online2.vcxproj -p:Configuration=Release -p:Platform=x64 -m
+
       - name: Build x86 version debug (steam_api.dll)
         run: msbuild uc_online2.vcxproj -p:Configuration=Debug -p:Platform=Win32 -m
 
@@ -119,9 +105,6 @@ jobs:
       - name: Build plugins (x64 release)
         shell: pwsh
         run: |
-          # Builds every plugins/*/*.vcxproj (Release|x64) so new plugins are
-          # picked up automatically. Release-only: the plugins link the release
-          # libMinHook.x64.lib (no debug variant), and Release is the deliverable.
           $projs = Get-ChildItem -Path plugins -Recurse -Filter *.vcxproj
           if (-not $projs) { throw "No plugin projects found under plugins/" }
           foreach ($p in $projs) {
@@ -136,9 +119,6 @@ jobs:
           EOS_PRODUCT_ID:    ${{ secrets.EOS_PRODUCT_ID }}
           EOS_CLIENT_SECRET: ${{ secrets.EOS_CLIENT_SECRET }}
         run: |
-          # The bake is invisible until an EOS game fails auth in someone's hands, so
-          # prove the literals reached the binary before we ship it. v1.20.14 shipped
-          # with ClientSecret="undefined" and nothing caught it.
           if (-not $env:EOS_PRODUCT_ID) {
             Write-Host "No EOS secrets for this build; skipping bake verification (ini-only)"
             return
@@ -163,9 +143,6 @@ jobs:
             -p:InformationalVersion=${{ github.ref_name }} `
             -p:DebugType=None -o tools/UCO2.Patcher/publish
           if ($LASTEXITCODE -ne 0) { throw "GUI patcher publish failed" }
-          # No version.txt: the version is baked into the exe (InformationalVersion)
-          # and the updater reads the latest release from the GitHub API tag. Only
-          # pre-1.20.3 installs used a shipped version.txt; that shim is now retired.
 
       - name: Verify build outputs
         shell: pwsh
@@ -188,11 +165,6 @@ jobs:
       - name: Sign Steam API DLLs
         shell: pwsh
         run: |
-          # Some games gate on the emulator DLL carrying an embedded Authenticode
-          # signature -- e.g. Risk of Rain 2's SteamApiValidator only checks
-          # CryptQueryObject content-type 10 (a signature is PRESENT), never
-          # WinVerifyTrust, so it does not care that the cert is self-signed or
-          # not Valve's. An unsigned DLL is rejected; any signature passes.
           $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject "CN=UCOnline2" `
             -CertStoreLocation Cert:\CurrentUser\My -KeyUsage DigitalSignature -KeySpec Signature `
             -NotAfter (Get-Date).AddYears(20)
@@ -212,8 +184,6 @@ jobs:
       - name: Package release zip
         shell: pwsh
         run: |
-          # Folder name is PLAIN (unversioned) so it stays stable across
-          # auto-updates; only the ZIP name carries the version.
           $packageRootrel = "dist/uc-online2-release"
           $archivePathrel = "dist/uc-online2-${{ github.ref_name }}-release.zip"
 
@@ -230,15 +200,12 @@ jobs:
 
           Copy-Item "tools/UCO2.Patcher/publish/UCO2.Patcher.exe" "$packageRootrel/UCO2.Patcher.exe" -Force
 
-          # coherence schema pipeline. Needs the Unity editor, so it is a
-          # separate opt-in tool rather than something patch.bat can run --
-          # shipped because pointing a coherence game at your own project is
-          # otherwise a manual editor dance.
           if (Test-Path "tools/coherence_schema") {
             New-Item -ItemType Directory -Path "$packageRootrel/tools/coherence_schema" -Force | Out-Null
             Copy-Item "tools/coherence_schema/*" "$packageRootrel/tools/coherence_schema/" -Recurse -Force
           }
 
+          New-Item -ItemType Directory -Path (Split-Path -Path $archivePathrel -Parent) -Force | Out-Null
           if (Test-Path $archivePathrel) {
             Remove-Item $archivePathrel -Force
           }
@@ -248,7 +215,6 @@ jobs:
       - name: Package debug zip
         shell: pwsh
         run: |
-          # Plain (unversioned) folder name; versioned ZIP name only.
           $packageRootdeb = "dist/uc-online2-debug"
           $archivePathdeb = "dist/uc-online2-${{ github.ref_name }}-debug.zip"
 
@@ -258,7 +224,6 @@ jobs:
           Copy-Item "debbuild/x86/steam_api.dll" "$packageRootdeb/x86/steam_api.dll"
           Copy-Item "debbuild/x64/steam_api64.dll" "$packageRootdeb/x64/steam_api64.dll"
 
-          # Plugins are built Release-only; bundle the same release DLLs here too.
           New-Item -ItemType Directory -Path "$packageRootdeb/plugins" -Force | Out-Null
           Get-ChildItem -Path plugins -Recurse -Filter *.dll |
             Where-Object { ($_.FullName -replace '\\','/') -match '/relbuild/x64/' } |
@@ -266,6 +231,7 @@ jobs:
 
           Copy-Item "tools/UCO2.Patcher/publish/UCO2.Patcher.exe" "$packageRootdeb/UCO2.Patcher.exe" -Force
 
+          New-Item -ItemType Directory -Path (Split-Path -Path $archivePathdeb -Parent) -Force | Out-Null
           if (Test-Path $archivePathdeb) {
             Remove-Item $archivePathdeb -Force
           }
