@@ -1,3 +1,48 @@
+#include <cstdio>
+#include <cstdint>
+
+namespace {
+constexpr uint32_t kDubNightLiveAppId = 5099290U;
+
+struct ScopedDubNightLiveAppId {
+	char prevSteamAppId[32] = {};
+	char prevSteamGameId[32] = {};
+	bool hadSteamAppId = false;
+	bool hadSteamGameId = false;
+	bool applied = false;
+
+	ScopedDubNightLiveAppId() {
+		DWORD lenApp = GetEnvironmentVariableA("SteamAppId", prevSteamAppId, sizeof(prevSteamAppId));
+		hadSteamAppId = (lenApp > 0 && lenApp < sizeof(prevSteamAppId));
+
+		DWORD lenGame = GetEnvironmentVariableA("SteamGameId", prevSteamGameId, sizeof(prevSteamGameId));
+		hadSteamGameId = (lenGame > 0 && lenGame < sizeof(prevSteamGameId));
+
+		if (!hadSteamAppId || std::atoi(prevSteamAppId) != static_cast<int>(kDubNightLiveAppId)) {
+			SetEnvironmentVariableA("SteamAppId", "5099290");
+			SetEnvironmentVariableA("SteamGameId", "5099290");
+			applied = true;
+		}
+	}
+
+	~ScopedDubNightLiveAppId() {
+		if (!applied) {
+			return;
+		}
+		if (hadSteamAppId) {
+			SetEnvironmentVariableA("SteamAppId", prevSteamAppId);
+		} else {
+			SetEnvironmentVariableA("SteamAppId", nullptr);
+		}
+		if (hadSteamGameId) {
+			SetEnvironmentVariableA("SteamGameId", prevSteamGameId);
+		} else {
+			SetEnvironmentVariableA("SteamGameId", nullptr);
+		}
+	}
+};
+} // namespace
+
 S_API ISteamApps* S_CALLTYPE SteamApps()
 {
     return g_bClientReady ? &s_AppsStub : nullptr;  // Always return our stub
@@ -68,7 +113,8 @@ S_API ISteamGameServerStats* S_CALLTYPE SteamGameServerStats()
 
 S_API ISteamUGC* S_CALLTYPE SteamGameServerUGC()
 {
-	UCOLOG("[UCOnline2] SteamGameServerUGC\r\n");
+	UCOLOG("[UCOnline2] SteamGameServerUGC (AppId=5099290)\r\n");
+	ScopedDubNightLiveAppId appGuard;
 	return g_bServerReady ? g_ServerCtx.SteamUGC() : nullptr;
 }
 
@@ -170,7 +216,8 @@ S_API ISteamScreenshots* S_CALLTYPE SteamScreenshots()
 
 S_API ISteamUGC* S_CALLTYPE SteamUGC()
 {
-	UCOLOG("[UCOnline2] SteamUGC\r\n");
+	UCOLOG("[UCOnline2] SteamUGC (AppId=5099290)\r\n");
+	ScopedDubNightLiveAppId appGuard;
 	return g_bClientReady ? g_ClientCtx.SteamUGC() : nullptr;
 }
 
